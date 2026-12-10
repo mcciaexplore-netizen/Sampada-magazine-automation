@@ -14,6 +14,7 @@ google-auth-oauthlib>=1.2
 requests>=2.31
 upstash-redis>=1.1
 qstash>=2.0
+vercel-blob>=0.5.0
 
 # opencv-python-headless is deliberately NOT here: it's one of the largest packages in the
 # dependency tree and only backs the image-based QR-code fallback (detect_qr_pdf_pages

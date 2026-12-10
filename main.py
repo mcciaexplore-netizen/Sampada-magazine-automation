@@ -394,6 +394,8 @@ def metadata_and_script(manifest: Path, work_dir: Path, config: dict) -> Path:
         hashtags = [f"#{config['magazine_name']}", f"#{config['publisher']}"]
         for k in keywords:
             tag = f"#{slugify(k).replace('-', '')}"
+            if re.fullmatch(r"article[0-9a-f]{10}", tag[1:], re.I):
+                continue  # slugify() hash fallback: keyword had no ASCII letters to build a real tag from
             if tag.lower() not in [h.lower() for h in hashtags] and len(tag) > 3 and not tag[1:].isdigit():
                 hashtags.append(tag)
             if len(hashtags) >= 9:

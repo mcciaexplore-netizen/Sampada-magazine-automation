@@ -14,6 +14,11 @@ Requires REST credentials for an Upstash Redis database. Vercel's "Upstash for R
 Marketplace integration injects these as KV_REST_API_URL / KV_REST_API_TOKEN (the
 Vercel KV naming); a standalone Upstash integration instead uses
 UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN. Either pair works.
+
+For local development (no Upstash credentials and not running on Vercel), this falls
+back to an in-process dict, since the local dev server is a single long-lived process
+and articles are processed one request at a time rather than via concurrent QStash
+calls -- no shared, cross-process atomic store is needed.
 """
 from __future__ import annotations
 
@@ -21,27 +26,62 @@ import json
 import os
 import time
 
-from upstash_redis import Redis
+USE_REDIS = bool(
+    os.environ.get("UPSTASH_REDIS_REST_URL") or os.environ.get("KV_REST_API_URL")
+) or bool(os.environ.get("VERCEL"))
 
-_client: Redis | None = None
+_client = None
+_local_store: dict[str, str] = {}
 
 
-def _redis() -> Redis:
+def _redis():
     global _client
     if _client is None:
+        from upstash_redis import Redis
+
         url = os.environ.get("UPSTASH_REDIS_REST_URL") or os.environ["KV_REST_API_URL"]
         token = os.environ.get("UPSTASH_REDIS_REST_TOKEN") or os.environ["KV_REST_API_TOKEN"]
         _client = Redis(url, token)
     return _client
 
 
+def _raw_get(key: str) -> str | None:
+    if not USE_REDIS:
+        return _local_store.get(key)
+    return _redis().get(key)
+
+
+def _raw_set(key: str, value: str) -> None:
+    if not USE_REDIS:
+        _local_store[key] = value
+        return
+    _redis().set(key, value)
+
+
+def _raw_incr(key: str) -> int:
+    if not USE_REDIS:
+        value = int(_local_store.get(key, 0)) + 1
+        _local_store[key] = str(value)
+        return value
+    return _redis().incr(key)
+
+
+def _raw_set_nx(key: str, value: str) -> bool:
+    if not USE_REDIS:
+        if key in _local_store:
+            return False
+        _local_store[key] = value
+        return True
+    return bool(_redis().set(key, value, nx=True))
+
+
 def _get_json(key: str) -> dict | None:
-    raw = _redis().get(key)
+    raw = _raw_get(key)
     return json.loads(raw) if raw else None
 
 
 def _set_json(key: str, value: dict) -> None:
-    _redis().set(key, json.dumps(value))
+    _raw_set(key, json.dumps(value))
 
 
 # --- 1-click automation job status (replaces job.json + the in-memory _active_jobs set) ---
@@ -52,21 +92,21 @@ def _set_json(key: str, value: dict) -> None:
 
 def start_job(issue_key: str, total: int) -> None:
     _set_json(f"issue:{issue_key}:job", {"status": "running", "started": time.time(), "total": total})
-    _redis().set(f"issue:{issue_key}:job_completed", 0)
+    _raw_set(f"issue:{issue_key}:job_completed", "0")
 
 
 def get_job(issue_key: str) -> dict | None:
     job = _get_json(f"issue:{issue_key}:job")
     if job is None:
         return None
-    completed = _redis().get(f"issue:{issue_key}:job_completed")
+    completed = _raw_get(f"issue:{issue_key}:job_completed")
     job["completed"] = int(completed) if completed is not None else 0
     return job
 
 
 def mark_job_article_done(issue_key: str) -> int:
     """Atomically bump the completed count and return the new value."""
-    return _redis().incr(f"issue:{issue_key}:job_completed")
+    return _raw_incr(f"issue:{issue_key}:job_completed")
 
 
 def mark_job_failed(issue_key: str, error: str) -> None:
@@ -84,4 +124,4 @@ def mark_job_done(issue_key: str, result: dict) -> None:
 def try_acquire_finalize_lock(issue_key: str) -> bool:
     """True for exactly one caller per job: guards the tail step (Excel + Google publish)
     against running twice when two article workers finish at nearly the same instant."""
-    return bool(_redis().set(f"issue:{issue_key}:job_finalized", "1", nx=True))
+    return _raw_set_nx(f"issue:{issue_key}:job_finalized", "1")

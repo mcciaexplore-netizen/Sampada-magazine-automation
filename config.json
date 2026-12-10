@@ -25,6 +25,14 @@
     "reuse_completed_files": true
   },
   "issue_overrides": {
+    "2026-12": {
+      "article_titles": {
+        "8": "Adding Skills, Multiplying Opportunities",
+        "35": "Reimagining Industry–Academia Partnerships for a Competitive India",
+        "38": "Ctrl + Alt + Upskill!",
+        "41": "MCCIA’s Architecture of Enterprise Learning"
+      }
+    },
     "2026-08": {
       "article_titles": {
         "5": "A New Chapter, Built on 92 Years of Purpose",

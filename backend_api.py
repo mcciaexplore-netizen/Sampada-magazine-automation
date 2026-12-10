@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import tempfile
+import threading
 from pathlib import Path
 
 import pandas as pd
@@ -315,11 +316,11 @@ def app_base_url() -> str:
 
 def enqueue_article_job(issue_key: str, article_id: str) -> None:
     token = os.environ.get("QSTASH_TOKEN")
-    destination = f"{app_base_url()}/api/worker/article"
     if not token:
         # Local/dev fallback with no queue configured: run inline so the flow still works.
         run_article_job(issue_key, article_id)
         return
+    destination = f"{app_base_url()}/api/worker/article"
     response = requests.post(
         f"{QSTASH_API}/{destination}",
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
@@ -354,8 +355,15 @@ def automate(payload: ReviewPayload) -> dict:
     if not rows:
         raise HTTPException(400, "Select at least one article")
     job_state.start_job(payload.issue_key, total=len(rows))
-    for row in rows:
-        enqueue_article_job(payload.issue_key, row["id"])
+    token = os.environ.get("QSTASH_TOKEN")
+    if not token:
+        def _local_worker():
+            for r in rows:
+                run_article_job(payload.issue_key, r["id"])
+        threading.Thread(target=_local_worker, daemon=True, name="local-pipeline").start()
+    else:
+        for row in rows:
+            enqueue_article_job(payload.issue_key, row["id"])
     return {"status": "running"}
 
 

@@ -1,0 +1,70 @@
+Innovation
+A $36 Sensor Could Help
+Keep Machines Running
+Engineering students at Johns Hopkins University have developed an inexpensive,
+bendable temperature sensor using quantum dots and 3D printing. Capable of measuring
+temperatures on curved surfaces, the innovation could open new possibilities in industrial
+equipment monitoring, aerospace engineering and infrastructure maintenance.
+emperature monitoring is an essential The ability to monitor temperatures
+T
+aspect of engineering. Excessive heat can on irregular surfaces could be particularly
+damage sensitive electronic components, useful in engineering applications where
+affect equipment performance and conventional sensors are difficult to install.
+lead to unexpected breakdowns. However, Potential applications include gas pipeline
+conventional rigid temperature sensors can be joints, aircraft wings and building surfaces.
+difficult to install on irregular surfaces, while Optical sensing could also offer advantages
+developing flexible alternatives can involve in environments where metallic wiring is
+considerable expense. undesirable.
+A team of engineering students at Johns What makes the innovation equally
+Hopkins University in the United States The flexible temperature sensor interesting is its multidisciplinary origin.
+has developed an innovative solution that developed by Johns Hopkins University Beginning as a mechanical engineering
+combines optical sensing, flexible materials and engineering students uses ultraviolet student project, it brought together expertise
+LEDs to illuminate embedded quantum
+additive manufacturing. The findings have been in materials science, optical engineering,
+dots, enabling optical temperature
+published in IEEE Sensors Letters. electronics and additive manufacturing, with
+measurement.
+The technology relies on quantum support from the Johns Hopkins Applied
+dots — exceptionally small semiconductor Physics Laboratory.
+crystals whose light-emitting properties vary The team has filed a patent application
+with temperature. Embedded within a flexible and is seeking commercial partners.
+Small Sensor,
+silicone structure, these crystals emit green light Further research will focus on improving
+Big Possibilities
+when illuminated by ultraviolet LEDs. Changes manufacturing consistency, reducing the
+in the wavelength of the emitted light allow the Affordable Manufacturing quantity of quantum dots required and
+temperature to be determined. The prototype can be produced distinguishing temperature-induced optical
+Developing the flexible structure presented using 3D printing at a cost of changes from those caused by mechanical
+an interesting materials engineering challenge. approximately USD 36. strain.
+The students needed a combination of silicone Although the prototype's current
+Light-Based Measurement
+materials that could guide light, withstand operating range and measurement accuracy
+Quantum dots respond to
+bending and preserve the optical properties of may limit its immediate industrial applications,
+temperature changes through shifts
+the quantum dots during fabrication. the underlying approach demonstrates how
+in the wavelength of emitted light.
+Their solution resembles the layered relatively inexpensive materials and advanced
+structure of a hot dog. An external silicone Flexible Construction manufacturing techniques can be combined
+A silicone-based structure enables
+casing provides mechanical support, an to address practical engineering challenges.
+temperature measurement on
+internal optical waveguide directs light and l
+curved surfaces.
+the embedded quantum dots serve as the
+temperature-sensitive element. Potential Industrial Applications
+The prototype can measure temperatures The technology could support
+between 5°C and 50°C, even within a curved monitoring of pipelines, aircraft
+Scan the QR code to
+section of the sensor. Remarkably, the device components and other irregularly
+listen to the gist of the
+can be fabricated using 3D printing at a cost of shaped structures.
+article.
+approximately USD 36.
+DECEMBER 2026 | SAMPADA | 55
+.ytisrevinU
+snikpoH
+snhoJ
+/
+kriK
+lliW

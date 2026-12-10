@@ -1,0 +1,19 @@
+full printed=1-58 pdf=1-56 title=December Full Magazine
+p004 printed=4-4 pdf=2-2 title=Learning at Work: Building Capable People, Competi
+p005 printed=5-7 pdf=3-5 title=The Last Mile of Learning:
+p008 printed=8-13 pdf=6-11 title=Adding Skills, Multiplying Opportunities
+p014 printed=14-18 pdf=12-16 title=Communication:
+p019 printed=19-23 pdf=17-21 title=Reimagining Learning in the Age of AI
+p024 printed=24-27 pdf=22-25 title=New-Age Learning in the Corporate World
+p028 printed=28-29 pdf=26-27 title=A Culture of Learning Begins with the Entrepreneur
+p030 printed=30-34 pdf=28-32 title=Riding the AI Wave to Build Stronger MSMEs
+p035 printed=35-37 pdf=33-35 title=Reimagining Industry–Academia Partnerships for a C
+p038 printed=38-40 pdf=36-38 title=Ctrl + Alt + Upskill!
+p041 printed=41-45 pdf=39-43 title=MCCIA’s Architecture of Enterprise Learning
+p046 printed=46-47 pdf=44-45 title=MDAS 2026 Connects Industry with Defence Procureme
+p048 printed=48-48 pdf=46-46 title=MCCIA Explores AI Opportunities for Indian Enterpr
+p049 printed=49-49 pdf=47-47 title=In Memoriam: Mr. Prakash Jagtap
+p050 printed=50-54 pdf=48-52 title=Talent Stability is as Important as Talent Readine
+p055 printed=55-55 pdf=53-53 title=A $36 Sensor Could Help Keep Machines Running
+p056 printed=56-57 pdf=54-55 title=Criss Cross: How Skilled Are You? Luxury
+p058 printed=58-58 pdf=56-56 title=Brain Stuck Work Mode?
