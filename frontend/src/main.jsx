@@ -136,9 +136,8 @@ async function ensureBackendReady(onStatus) {
 const mb = (bytes) => (bytes / 1048576).toFixed(1);
 
 function App() {
-  const [year, setYear] = useState(2026);
-  const [month, setMonth] = useState(9);
-  const [driveRoot, setDriveRoot] = useState("Sampada Drive");
+  const [year, setYear] = useState(() => new Date().getFullYear());
+  const [month, setMonth] = useState(() => new Date().getMonth() + 1);
   const [file, setFile] = useState(null);
   const [issueKey, setIssueKey] = useState("");
   const [rows, setRows] = useState([]);
@@ -320,9 +319,9 @@ function App() {
         <img src={mcciaLogo} alt="MCCIA Logo" className="brand-logo" />
         <div className="brand-divider"></div>
         <div>
-          <span className="eyebrow">MCCIA · monthly production workspace</span>
-          <h1>Sampada Media Studio</h1>
-          <p>Convert selectable-text magazine articles into reviewable metadata, multilingual narration, 1080p videos, SRT captions, and print-ready QR codes.</p>
+          <span className="eyebrow">MCCIA · monthly production</span>
+          <h1>Sampada <span>Media Studio</span></h1>
+          <p>Review articles, create multilingual media, and publish the issue from one workspace.</p>
         </div>
       </div>
       <div className="header-right">
@@ -334,11 +333,18 @@ function App() {
     </header>
 
     <section className="setup card">
-      <div className="section-title"><FileText size={19}/><div><h2>Edition setup</h2><p>Select the issue edition, Google Drive sync destination, and source PDF.</p></div></div>
+      <div className="section-title"><FileText size={19}/><div><h2>Start an edition</h2><p>Choose the issue month and add its source PDF.</p></div></div>
       <div className="setup-grid">
         <label>Year<input type="number" value={year} min="2000" max="2100" onChange={e => setYear(Number(e.target.value))}/></label>
         <label>Month<select value={month} onChange={e => setMonth(Number(e.target.value))}>{months.map((name, index) => <option key={name} value={index + 1}>{name}</option>)}</select></label>
-        <label className="drive">Drive folder<input value={driveRoot} onChange={e => setDriveRoot(e.target.value)}/></label>
+        <div className="drive-status" aria-live="polite">
+          <FolderOpen size={19}/>
+          <div>
+            <span>Google Drive sync</span>
+            <strong>{google.configured === null ? "Checking setup" : google.configured ? "Credentials configured" : "Not configured"}</strong>
+          </div>
+          <small>{google.configured ? "Publishing is available after media generation." : "Set credentials in Vercel to enable publishing."}</small>
+        </div>
       </div>
       <label className={`dropzone ${file ? "has-file" : ""}`}>
         <Upload size={24}/>
@@ -357,7 +363,7 @@ function App() {
         <div className="progress-fill" style={{ width: progress.phase === "upload" ? `${Math.round(progress.loaded / progress.total * 100)}%` : "100%" }}/>
       </div>
     </div>}
-    {busy && <div className="busy"><LoaderCircle className="spin" size={19}/>{busy}
+    {busy && <div className="busy" role="status" aria-live="polite"><LoaderCircle className="spin" size={19}/>{busy}
       {stats.selected > 0 && /audio|videos|automation/.test(busy) && <div className="busy-stages">
         {[["Audio & captions", stats.audio], ["1080p videos", stats.videos]].map(([name, n]) => <div className="busy-stage" key={name}>
           {name}<b>{n} / {stats.selected}</b>
@@ -366,7 +372,7 @@ function App() {
       </div>}
       {/automation/.test(busy) && <div className="busy-hint">Runs on the server - you can keep this tab open; short network drops won't stop it.</div>}
     </div>}
-    {notice && <div className={`notice ${notice.type}`}>{notice.text}</div>}
+    {notice && <div className={`notice ${notice.type}`} role={notice.type === "error" ? "alert" : "status"} aria-live="polite">{notice.text}</div>}
 
     {issueKey && <>
       <section className="metrics">
@@ -404,7 +410,7 @@ function App() {
             </thead>
             <tbody>
               {rows.map((row, index) => <tr key={row.id}>
-                <td><input type="checkbox" checked={String(row.selected).toLowerCase() === "yes" || row.selected === true} onChange={e => patchRow(index, 'selected', e.target.checked ? 'yes' : 'no')}/></td>
+                <td><input type="checkbox" aria-label={`Include ${row.title}`} checked={String(row.selected).toLowerCase() === "yes" || row.selected === true} onChange={e => patchRow(index, 'selected', e.target.checked ? 'yes' : 'no')}/></td>
                 <td><input className="cell-input title-input" value={row.title} onChange={e => patchRow(index, 'title', e.target.value)}/></td>
                 <td><span className="reason">{row.language === "mr" ? "Marathi · Aarohi Neural" : "English · Neerja Neural"}</span></td>
                 <td>{row.printed_start_page}–{row.printed_end_page}</td>
@@ -435,7 +441,7 @@ function App() {
         <button className="primary" disabled={busy} onClick={createQr}><QrCode size={16}/> Create QR codes</button>
       </section>}
 
-      {folder && <p className="folder"><FolderOpen size={15}/><span>Local output folder: {folder}</span></p>}
+      {folder && <p className="folder"><FolderOpen size={15}/><span>Cloud workspace: {folder}</span></p>}
     </>}
   </main>;
 }
