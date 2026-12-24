@@ -2,9 +2,7 @@
   "buildCommand": "cd frontend && npm install && npm run build",
   "devCommand": "cd frontend && npm run dev -- --port $PORT",
   "outputDirectory": "frontend/dist",
-  "env": {
-    "VERCEL_SUPPORT_LARGE_FUNCTIONS": "1"
-  },
+  "fluid": true,
   "functions": {
     "api/index.py": { "maxDuration": 60 }
   },

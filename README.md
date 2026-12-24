@@ -30,7 +30,7 @@ Serverless functions have no persistent disk and can't run background threads pa
 2. Set `APP_BASE_URL` to this deployment's public URL (used to target QStash callbacks at `/api/worker/article`).
 3. Set the Google service-account env vars above.
 4. In the Vercel project settings, make sure **Root Directory** is the repository root (not `frontend/`) — `vercel.json` here builds both the frontend and the API.
-5. The Python function bundle exceeds the standard 250/500MB limit, so enable **Fluid Compute** (Project Settings → Functions) and set `VERCEL_SUPPORT_LARGE_FUNCTIONS=1` as a project environment variable — this works on the Hobby plan, Vercel Pro is not required for it.
+5. The Python function bundle exceeds Vercel's standard 500 MB limit. `vercel.json` enables Fluid Compute for deployments; also add `VERCEL_SUPPORT_LARGE_FUNCTIONS` with value `1` in **Project Settings → Environment Variables** (select Production, and Preview if you deploy previews). This project-level setting is required at build time; declaring it under `vercel.json`'s runtime `env` does not enable large-function bundling. Large Functions support bundles up to 5 GB on Fluid Compute.
 
 Without the QStash env vars set, `/api/automate` falls back to running each article's narration/video job inline in the same request — fine for local testing with `vercel dev`, but not recommended in production since it reintroduces the function duration limit the queue is meant to avoid.
 
