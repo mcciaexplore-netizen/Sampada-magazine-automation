@@ -25,7 +25,7 @@ dependencies = [
     "requests>=2.31",
     "upstash-redis>=1.1",
     "qstash>=2.0",
-    "vercel-blob>=0.6.6"
+    "vercel-blob>=0.6.6; python_version >= '3.11'"
 ]
 # opencv-python-headless is deliberately NOT a project dependency: Vercel's Python
 # runtime builds the deployed function from this file (not requirements.txt), and
