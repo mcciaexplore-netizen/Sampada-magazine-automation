@@ -87,3 +87,83 @@ def test_issue_key_validation():
             assert error.status_code == 400
         else:
             raise AssertionError(f"invalid issue key accepted: {invalid}")
+
+
+def test_pdf_upload_chunks_are_limited_and_scoped(monkeypatch):
+    import backend_api
+    from fastapi import HTTPException
+    from fastapi.testclient import TestClient
+
+    stored = {}
+    monkeypatch.setattr(
+        backend_api.blob_store,
+        "put_bytes",
+        lambda path, data, content_type=None: stored.update(
+            path=path, data=data, content_type=content_type
+        ),
+    )
+
+    path = backend_api.store_upload_chunk(
+        "2026-08", "a" * 32, 0, 1, 9, b"%PDF-file"
+    )
+    assert path == "issues/2026-08/uploads/" + "a" * 32 + "/0000.part"
+    assert stored == {
+        "path": path,
+        "data": b"%PDF-file",
+        "content_type": "application/octet-stream",
+    }
+    response = TestClient(backend_api.app).post(
+        "/api/upload/chunk",
+        params={
+            "issue_key": "2026-08",
+            "upload_id": "c" * 32,
+            "index": 0,
+            "total_chunks": 1,
+            "total_size": 9,
+        },
+        content=b"%PDF-file",
+    )
+    assert response.status_code == 200
+    assert response.json() == {"uploaded": 1, "total": 1}
+
+    for args in (
+        ("2026-08", "../" + "a" * 29, 0, 1, 9, b"%PDF-file"),
+        ("2026-08", "a" * 32, 0, 2, 9, b"%PDF-file"),
+        ("2026-08", "a" * 32, 0, 1, 9, b"bad"),
+        ("2026-08", "a" * 32, 0, 13, 51 * 1024 * 1024, b"%PDF-file"),
+    ):
+        try:
+            backend_api.store_upload_chunk(*args)
+        except HTTPException:
+            pass
+        else:
+            raise AssertionError("invalid PDF chunk metadata was accepted")
+
+
+def test_analyze_upload_assembles_and_cleans_chunks(monkeypatch):
+    import backend_api
+
+    upload_id = "b" * 32
+    source = b"%PDF-file"
+    deleted = []
+    analyzed = {}
+    monkeypatch.setattr(backend_api.blob_store, "get_bytes", lambda _path: source)
+    monkeypatch.setattr(backend_api.blob_store, "delete_prefix", deleted.append)
+
+    def analyze_pdf(_issue_key, _year, _month, _work_dir, pdf_path):
+        analyzed["pdf"] = pdf_path.read_bytes()
+        return {"issue_key": _issue_key}
+
+    monkeypatch.setattr(backend_api, "analyze_pdf", analyze_pdf)
+    result = backend_api.analyze_upload(
+        backend_api.AnalyzeUploadPayload(
+            issue_key="2026-08",
+            upload_id=upload_id,
+            total_size=len(source),
+            total_chunks=1,
+        )
+    )
+
+    assert result == {"issue_key": "2026-08"}
+    assert analyzed["pdf"] == source
+    assert deleted == [f"issues/2026-08/uploads/{upload_id}/"]

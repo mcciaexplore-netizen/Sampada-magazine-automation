@@ -52,34 +52,55 @@ async function api(path, options = {}) {
   } catch (err) {
     console.error("API error for", url, err);
     if (err.message === "Failed to fetch" || err.name === "TypeError") {
-      throw new Error(`Cannot reach backend at ${url.startsWith("http") ? url : window.location.origin + url}: ${err.message}. If this just deployed, wait a few seconds and retry; if running locally, make sure uvicorn is running.`);
+      throw new Error(`Cannot reach backend at ${url.startsWith("http") ? url : window.location.origin + url}: ${err.message}. Check that the Vercel deployment succeeded and /api/health responds.`);
     }
     throw err;
   }
 }
 
-// XMLHttpRequest instead of fetch so the browser can report upload progress.
-function uploadWithProgress(path, body, onProgress) {
-  const url = `${API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
+function uploadChunkWithProgress(path, chunk, onProgress) {
+  const url = `${API_BASE}${path}`;
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url);
-    xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress({ phase: "upload", loaded: event.loaded, total: event.total }); };
-    xhr.upload.onload = () => onProgress({ phase: "analyze" });
-    xhr.onerror = () => reject(new Error("Cannot reach the Sampada backend. Please check your connection and try again."));
+    xhr.timeout = 120000;
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress(event.loaded); };
+    xhr.onerror = () => reject(new Error("Cannot reach the Vercel backend while uploading the PDF."));
+    xhr.ontimeout = () => reject(new Error("PDF upload timed out. Please retry the upload."));
     xhr.onload = () => {
       let data = {};
       try { data = JSON.parse(xhr.responseText); } catch { /* non-JSON error page */ }
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(data);
-      } else if (xhr.status === 502 || xhr.status === 503 || xhr.status === 504) {
-        reject(new Error(`Backend returned ${xhr.status} (Bad Gateway). Please wait a moment and click 'Analyze edition' again.`));
       } else {
-        reject(new Error(data.detail || data.message || `Request failed (${xhr.status})`));
+        reject(new Error(data.detail || data.error || data.message || `PDF upload failed (${xhr.status})`));
       }
     };
-    xhr.send(body);
+    xhr.send(chunk);
   });
+}
+
+async function uploadPdfInChunks(file, issueKey, uploadChunkSize, onProgress) {
+  const uploadId = crypto.randomUUID().replaceAll("-", "");
+  const totalChunks = Math.ceil(file.size / uploadChunkSize);
+  let uploaded = 0;
+  for (let index = 0; index < totalChunks; index++) {
+    const chunk = file.slice(index * uploadChunkSize, Math.min(file.size, (index + 1) * uploadChunkSize));
+    const query = new URLSearchParams({
+      issue_key: issueKey,
+      upload_id: uploadId,
+      index: String(index),
+      total_chunks: String(totalChunks),
+      total_size: String(file.size),
+    });
+    await uploadChunkWithProgress(`/api/upload/chunk?${query}`, chunk, (chunkLoaded) => {
+      onProgress({ phase: "upload", loaded: uploaded + chunkLoaded, total: file.size });
+    });
+    uploaded += chunk.size;
+    onProgress({ phase: "upload", loaded: uploaded, total: file.size });
+  }
+  return { uploadId, totalChunks };
 }
 
 async function ensureBackendReady(onStatus) {
@@ -91,13 +112,16 @@ async function ensureBackendReady(onStatus) {
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 6000);
-      const res = await fetch(`${API_BASE}/api/health`, {
-        method: "GET",
-        signal: controller.signal,
-        cache: "no-store",
-      });
-      clearTimeout(timeoutId);
-      if (res.ok) return true;
+      try {
+        const res = await fetch(`${API_BASE}/api/health`, {
+          method: "GET",
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (res.ok) return await res.json();
+      } finally {
+        clearTimeout(timeoutId);
+      }
     } catch {
       // transient network error; retry
     }
@@ -106,7 +130,7 @@ async function ensureBackendReady(onStatus) {
     }
     await new Promise((r) => setTimeout(r, 2000));
   }
-  return false;
+  return null;
 }
 
 const mb = (bytes) => (bytes / 1048576).toFixed(1);
@@ -178,18 +202,33 @@ function App() {
 
   const analyze = () => run("Analyzing magazine pages and detecting table of contents…", async () => {
     if (!file) throw new Error("Choose a Sampada PDF first");
-    setBusy("Connecting to backend server…");
-    const ready = await ensureBackendReady((msg) => setBusy(msg));
-    if (!ready) {
-      throw new Error("Could not reach the backend. Please check your connection and try again.");
+    setBusy("Connecting to Vercel backend…");
+    const backend = await ensureBackendReady((msg) => setBusy(msg));
+    if (!backend) {
+      setServerStatus("offline");
+      throw new Error("The Vercel backend did not respond. The latest deployment may have failed; check its build logs and try again after it succeeds.");
     }
     setServerStatus("online");
-    setBusy("Analyzing magazine pages and detecting table of contents…");
-    const body = new FormData();
-    body.append("file", file); body.append("year", year); body.append("month", month); body.append("drive_root", driveRoot);
+    if (!backend.upload_chunk_size || !backend.max_pdf_size) {
+      throw new Error("The deployed backend is outdated. Redeploy the latest Vercel commit before uploading.");
+    }
+    if (file.size > backend.max_pdf_size) {
+      throw new Error(`PDF is too large. The maximum supported size is ${mb(backend.max_pdf_size)} MB.`);
+    }
+    const issueKey = `${year}-${String(month).padStart(2, "0")}`;
     setProgress({ phase: "upload", loaded: 0, total: file.size });
     let data;
-    try { data = await uploadWithProgress("/api/analyze", body, setProgress); }
+    try {
+      setBusy("Uploading PDF to Vercel in chunks…");
+      const { uploadId, totalChunks } = await uploadPdfInChunks(file, issueKey, backend.upload_chunk_size, setProgress);
+      setProgress({ phase: "analyze" });
+      setBusy("Analyzing magazine pages and detecting table of contents…");
+      data = await api("/api/analyze-upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ issue_key: issueKey, upload_id: uploadId, total_size: file.size, total_chunks: totalChunks }),
+      });
+    }
     finally { setProgress(null); }
     setIssueKey(data.issue_key); setRows(data.rows); setStats(data.stats); setScriptsReady(false); setFolder(data.monthly_folder);
     setGoogleLinks({ sheet_url: "", drive_folder_url: "" });
@@ -289,7 +328,7 @@ function App() {
       <div className="header-right">
         <div className={`status-pill ${serverStatus}`}>
           <span className="status-dot"></span>
-          <span>{serverStatus === "online" ? "Backend online" : serverStatus === "waking" ? "Backend waking up…" : serverStatus === "checking" ? "Connecting…" : "Backend sleeping"}</span>
+          <span>{serverStatus === "online" ? "Backend online" : serverStatus === "waking" ? "Backend waking up…" : serverStatus === "checking" ? "Connecting…" : "Backend unavailable"}</span>
         </div>
       </div>
     </header>
@@ -305,7 +344,7 @@ function App() {
         <Upload size={24}/>
         <input type="file" accept="application/pdf" onChange={e => setFile(e.target.files?.[0] || null)}/>
         <span>{file ? file.name : "Choose or drop the monthly Sampada PDF"}</span>
-        <small>{file ? `${(file.size / 1048576).toFixed(1)} MB` : "PDF up to 250 MB"}</small>
+        <small>{file ? `${(file.size / 1048576).toFixed(1)} MB` : "PDF up to 50 MB"}</small>
       </label>
       <button className="primary" disabled={!file || busy} onClick={analyze}><Play size={17}/> Analyze edition</button>
     </section>

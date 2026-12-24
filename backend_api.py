@@ -55,6 +55,8 @@ app.add_middleware(
 # Every piece of generated output for an issue lives at this Vercel Blob prefix instead
 # of a local work/<issue_key>/ folder, since serverless functions share no persistent disk.
 SCRATCH_ROOT = Path(tempfile.gettempdir()) / "sampada"
+UPLOAD_CHUNK_SIZE = 4 * 1024 * 1024
+MAX_PDF_UPLOAD_SIZE = 50 * 1024 * 1024
 
 
 def issue_prefix(issue_key: str) -> str:
@@ -68,10 +70,44 @@ def validate_issue_key(issue_key: str) -> None:
 
 
 def scratch_dir(issue_key: str) -> Path:
-    path = SCRATCH_ROOT / issue_key
-    if path.exists():
-        shutil.rmtree(path)
-    path.mkdir(parents=True, exist_ok=True)
+    SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=f"{issue_key}-", dir=SCRATCH_ROOT))
+
+
+def upload_chunk_path(
+    issue_key: str,
+    upload_id: str,
+    index: int,
+    total_chunks: int,
+    total_size: int,
+    chunk_size: int | None = None,
+) -> str:
+    validate_issue_key(issue_key)
+    if not re.fullmatch(r"[0-9a-f]{32}", upload_id):
+        raise HTTPException(400, "Invalid upload id")
+    if not 0 < total_size <= MAX_PDF_UPLOAD_SIZE:
+        raise HTTPException(413, "PDF must be no larger than 50 MB")
+    expected_chunks = (total_size + UPLOAD_CHUNK_SIZE - 1) // UPLOAD_CHUNK_SIZE
+    if total_chunks != expected_chunks or not 0 <= index < total_chunks:
+        raise HTTPException(400, "Invalid upload chunk metadata")
+    expected_size = min(UPLOAD_CHUNK_SIZE, total_size - index * UPLOAD_CHUNK_SIZE)
+    if chunk_size is not None and chunk_size != expected_size:
+        raise HTTPException(400, "Upload chunk has an unexpected size")
+    return f"{issue_prefix(issue_key)}uploads/{upload_id}/{index:04d}.part"
+
+
+def store_upload_chunk(
+    issue_key: str,
+    upload_id: str,
+    index: int,
+    total_chunks: int,
+    total_size: int,
+    data: bytes,
+) -> str:
+    path = upload_chunk_path(issue_key, upload_id, index, total_chunks, total_size, len(data))
+    if index == 0 and b"%PDF-" not in data[:1024]:
+        raise HTTPException(415, "Uploaded file is not a PDF")
+    blob_store.put_bytes(path, data, content_type="application/octet-stream")
     return path
 
 
@@ -108,6 +144,8 @@ def root():
             "/api/health",
             "/api/status/{issue_key}",
             "/api/analyze",
+            "/api/upload/chunk",
+            "/api/analyze-upload",
             "/api/review",
             "/api/audio",
             "/api/video",
@@ -131,6 +169,13 @@ class IssuePayload(BaseModel):
 class LinksPayload(BaseModel):
     issue_key: str
     rows: list[dict]
+
+
+class AnalyzeUploadPayload(BaseModel):
+    issue_key: str
+    upload_id: str
+    total_size: int
+    total_chunks: int
 
 
 def issue_context(issue_key: str) -> tuple[Path, Path, dict]:
@@ -200,7 +245,7 @@ def remote_status(issue_key: str) -> dict:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok"}
+    return {"status": "ok", "upload_chunk_size": UPLOAD_CHUNK_SIZE, "max_pdf_size": MAX_PDF_UPLOAD_SIZE}
 
 
 @app.get("/api/status/{issue_key}")
@@ -209,6 +254,20 @@ def issue_status(issue_key: str) -> dict:
     if blob_store.get_bytes(f"{issue_prefix(issue_key)}manifest.csv") is None:
         raise HTTPException(404, "Analyze this edition first")
     return {"stats": remote_status(issue_key)}
+
+
+@app.post("/api/upload/chunk")
+async def upload_chunk(
+    request: Request,
+    issue_key: str,
+    upload_id: str,
+    index: int,
+    total_chunks: int,
+    total_size: int,
+) -> dict:
+    data = await request.body()
+    store_upload_chunk(issue_key, upload_id, index, total_chunks, total_size, data)
+    return {"uploaded": index + 1, "total": total_chunks}
 
 
 @app.post("/api/analyze")
@@ -225,10 +284,73 @@ async def analyze(
     issue_key = f"{year}-{month:02d}"
     work_dir = scratch_dir(issue_key)
     pdf_path = work_dir / "magazine.pdf"
-    with pdf_path.open("wb") as stream:
-        while chunk := await file.read(1024 * 1024):
-            stream.write(chunk)
+    try:
+        with pdf_path.open("wb") as stream:
+            uploaded_size = 0
+            while chunk := await file.read(1024 * 1024):
+                uploaded_size += len(chunk)
+                if uploaded_size > MAX_PDF_UPLOAD_SIZE:
+                    raise HTTPException(413, "PDF must be no larger than 50 MB")
+                stream.write(chunk)
 
+        return analyze_pdf(issue_key, year, month, work_dir, pdf_path)
+    finally:
+        shutil.rmtree(work_dir)
+
+
+@app.post("/api/analyze-upload")
+def analyze_upload(payload: AnalyzeUploadPayload) -> dict:
+    validate_issue_key(payload.issue_key)
+    try:
+        year, month = (int(part) for part in payload.issue_key.split("-"))
+    except ValueError as error:
+        raise HTTPException(400, "Invalid issue key") from error
+    if not 2000 <= year <= 2100 or not 1 <= month <= 12:
+        raise HTTPException(400, "Invalid issue key")
+    upload_chunk_path(
+        payload.issue_key,
+        payload.upload_id,
+        0,
+        payload.total_chunks,
+        payload.total_size,
+    )
+    expected_chunks = (payload.total_size + UPLOAD_CHUNK_SIZE - 1) // UPLOAD_CHUNK_SIZE
+    if payload.total_chunks != expected_chunks:
+        raise HTTPException(400, "Invalid upload chunk metadata")
+
+    work_dir = scratch_dir(payload.issue_key)
+    pdf_path = work_dir / "magazine.pdf"
+    upload_prefix = f"{issue_prefix(payload.issue_key)}uploads/{payload.upload_id}/"
+    try:
+        try:
+            with pdf_path.open("wb") as stream:
+                for index in range(payload.total_chunks):
+                    path = upload_chunk_path(
+                        payload.issue_key,
+                        payload.upload_id,
+                        index,
+                        payload.total_chunks,
+                        payload.total_size,
+                    )
+                    data = blob_store.get_bytes(path)
+                    if data is None:
+                        raise HTTPException(409, f"Upload chunk {index + 1} is missing")
+                    expected_size = min(
+                        UPLOAD_CHUNK_SIZE,
+                        payload.total_size - index * UPLOAD_CHUNK_SIZE,
+                    )
+                    if len(data) != expected_size:
+                        raise HTTPException(400, f"Upload chunk {index + 1} has an unexpected size")
+                    stream.write(data)
+
+            return analyze_pdf(payload.issue_key, year, month, work_dir, pdf_path)
+        finally:
+            shutil.rmtree(work_dir)
+    finally:
+        blob_store.delete_prefix(upload_prefix)
+
+
+def analyze_pdf(issue_key: str, year: int, month: int, work_dir: Path, pdf_path: Path) -> dict:
     config = load_config(CONFIG_PATH)
     try:
         manifest = extract_articles(pdf_path, work_dir, config)

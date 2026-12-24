@@ -24,7 +24,7 @@ Per-issue manual overrides (titles, video titles, category badges) live in `conf
 
 This runs as a single Vercel project: the React app builds to a static site, and the FastAPI backend (`backend_api.py`, exposed at `api/index.py`) runs as a Python serverless function, both under one domain (`vercel.json` routes `/api/*` to the function and everything else to the frontend).
 
-Serverless functions have no persistent disk and can't run background threads past the response, so generated files live in **Vercel Blob** and job/queue state lives in **Upstash Redis** + **Upstash QStash** instead of the local `work/` folder and in-process thread the CLI/local dev server uses. Required setup:
+Serverless functions have no persistent disk and can't run background threads past the response, so generated files live in **Vercel Blob** and job/queue state lives in **Upstash Redis** + **Upstash QStash** instead of the local `work/` folder and in-process thread the CLI/local dev server uses. PDF uploads are sent to the Vercel API in 4 MiB chunks, stored temporarily in Blob, and assembled for analysis; this avoids Vercel's 4.5 MB request-body limit. The UI and API support PDFs up to 50 MiB. Required setup:
 
 1. Attach the **Vercel Blob**, **Upstash for Redis**, and **Upstash QStash/Workflow** integrations to the project from the Vercel Marketplace — these auto-inject `BLOB_READ_WRITE_TOKEN`; `KV_REST_API_URL`/`KV_REST_API_TOKEN` (the Upstash Marketplace integration uses the Vercel KV naming, not `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` — `job_state.py` accepts either); and `QSTASH_TOKEN`/`QSTASH_CURRENT_SIGNING_KEY`/`QSTASH_NEXT_SIGNING_KEY`.
 2. Set `APP_BASE_URL` to this deployment's public URL (used to target QStash callbacks at `/api/worker/article`).
