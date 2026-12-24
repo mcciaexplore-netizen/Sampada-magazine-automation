@@ -9,8 +9,7 @@ Endpoints pull what they need into a scratch directory under /tmp, run the exist
 The SDK resolves credentials itself (OIDC when the store is connected to the project,
 falling back to BLOB_READ_WRITE_TOKEN) -- no token handling needed here. `access` must
 match the store's access mode (chosen when the store was created and fixed afterwards);
-set BLOB_ACCESS_MODE=private if the store was created as private, otherwise it defaults
-to public.
+it defaults to private; set BLOB_ACCESS_MODE=public if the store was created as public.
 
 For local development (no Vercel Blob credentials and not running on Vercel), this
 transparently falls back to storing the same `issues/<issue_key>/...` tree under a
@@ -27,7 +26,7 @@ USE_BLOB = bool(os.environ.get("BLOB_READ_WRITE_TOKEN")) or bool(os.environ.get(
 if USE_BLOB:
     from vercel.blob import sync as blob
 
-    ACCESS = os.environ.get("BLOB_ACCESS_MODE", "public")
+    ACCESS = os.environ.get("BLOB_ACCESS_MODE", "private")
 else:
     _LOCAL_ROOT = Path(os.environ.get("BLOB_LOCAL_DIR", "work/_blob_store"))
 
