@@ -415,15 +415,28 @@ def audio(payload: MediaPayload) -> dict:
     work_dir, manifest, _state = issue_context(payload.issue_key)
     config = load_config(CONFIG_PATH)
     rows = selected_media_rows(manifest, payload.article_id)
+    items = []
     for row in rows:
-        audio_path = _narrate_row(row, work_dir, config, work_dir / "audio")
+        audio_dir = work_dir / "audio"
+        previous_outputs = {
+            path: path.stat().st_mtime_ns for path in audio_dir.glob("*.mp3")
+        }
+        audio_path = _narrate_row(row, work_dir, config, audio_dir)
         caption_path = work_dir / "captions" / f"{audio_path.stem}.srt"
         push_issue_files(
             payload.issue_key,
             work_dir,
             [audio_path, caption_path],
         )
-    return {"message": "Audio narration and captions generated", "stats": status_summary(work_dir)}
+        items.append({
+            "article_id": row["id"],
+            "reused": previous_outputs.get(audio_path) == audio_path.stat().st_mtime_ns,
+        })
+    return {
+        "message": "Audio narration and captions generated",
+        "items": items,
+        "stats": status_summary(work_dir),
+    }
 
 
 @app.post("/api/video")
@@ -432,7 +445,11 @@ def video(payload: MediaPayload) -> dict:
     config = load_config(CONFIG_PATH)
     cards, videos, ffmpeg, pdf_path = _video_context(work_dir)
     rows = selected_media_rows(manifest, payload.article_id)
+    items = []
     for row in rows:
+        previous_outputs = {
+            path: path.stat().st_mtime_ns for path in videos.glob("*.mp4")
+        }
         video_path = _render_video_row(row, work_dir, config, cards, videos, ffmpeg, pdf_path)
         card_path = cards / f"{video_path.stem}.jpg"
         push_issue_files(
@@ -440,7 +457,15 @@ def video(payload: MediaPayload) -> dict:
             work_dir,
             [card_path, video_path],
         )
-    return {"message": "Video rendering complete", "stats": status_summary(work_dir)}
+        items.append({
+            "article_id": row["id"],
+            "reused": previous_outputs.get(video_path) == video_path.stat().st_mtime_ns,
+        })
+    return {
+        "message": "Video rendering complete",
+        "items": items,
+        "stats": status_summary(work_dir),
+    }
 
 
 @app.get("/api/links/{issue_key}")

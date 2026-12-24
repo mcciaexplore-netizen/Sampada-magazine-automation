@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { CheckSquare, FileText, FolderOpen, Headphones, LoaderCircle, Play, QrCode, Sheet, Sparkles, Square, Upload, Video } from "lucide-react";
+import { ArrowRight, CheckSquare, FileText, FolderOpen, Headphones, LoaderCircle, Play, QrCode, Sheet, Sparkles, Square, Upload, Video } from "lucide-react";
 import "./styles.css";
 import mcciaLogo from "./assets/mccia-logo.png";
 
@@ -134,6 +134,38 @@ async function ensureBackendReady(onStatus) {
 }
 
 const mb = (bytes) => (bytes / 1048576).toFixed(1);
+const isRowSelected = (row) => String(row.selected).toLowerCase() === "yes" || row.selected === true;
+const formatElapsed = (seconds) => seconds < 60
+  ? `${seconds}s`
+  : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+
+function ArticleMediaStatus({ kind, item, now }) {
+  const status = item?.status || "idle";
+  const labels = {
+    idle: "Not started",
+    queued: "Queued",
+    processing: "Processing",
+    complete: "Complete",
+    failed: "Failed",
+    reused: "Reused",
+  };
+  const elapsed = item?.startedAt
+    ? Math.max(0, Math.floor(((item.finishedAt || now) - item.startedAt) / 1000))
+    : null;
+  const complete = status === "complete" || status === "reused";
+
+  return <div className={`article-media-status ${status}`} aria-label={`${kind}: ${labels[status]}`}>
+    <div className="article-media-status-heading">
+      <span>{kind}</span>
+      <b>{labels[status]}</b>
+      {elapsed !== null && <time>{formatElapsed(elapsed)}</time>}
+    </div>
+    <div className={`article-status-track${status === "processing" ? " indeterminate" : ""}`}>
+      <i style={{ width: complete ? "100%" : status === "failed" ? "100%" : "0%" }}/>
+    </div>
+    {status === "failed" && item.error && <small className="article-media-error" role="alert">{item.error}</small>}
+  </div>;
+}
 
 function App() {
   const [year, setYear] = useState(() => new Date().getFullYear());
@@ -152,6 +184,9 @@ function App() {
   const [google, setGoogle] = useState({ configured: null, help: "" });
   const [googleLinks, setGoogleLinks] = useState({ sheet_url: "", drive_folder_url: "" });
   const [serverStatus, setServerStatus] = useState("checking");
+  const [articleMedia, setArticleMedia] = useState({});
+  const [lastMediaKind, setLastMediaKind] = useState("");
+  const [clock, setClock] = useState(Date.now());
 
   useEffect(() => {
     let stop = false, timer;
@@ -181,6 +216,18 @@ function App() {
 
   const selectedCount = useMemo(() => rows.filter(row => String(row.selected).toLowerCase() === "yes" || row.selected === true).length, [rows]);
   const allAudio = stats.selected > 0 && stats.audio >= stats.selected;
+  const failedMediaRows = lastMediaKind
+    ? rows.filter(row => articleMedia[row.id]?.[lastMediaKind]?.status === "failed")
+    : [];
+  const mediaInProgress = Object.values(articleMedia).some(item =>
+    item.audio?.status === "processing" || item.video?.status === "processing"
+  );
+
+  useEffect(() => {
+    if (!mediaInProgress) return undefined;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [mediaInProgress]);
 
   const withLiveStats = async (work) => {
     const refresh = async () => {
@@ -278,39 +325,115 @@ function App() {
     setNotice({ type: "success", text: data.message });
   });
 
-  const createMedia = (kind) => run(
+  const createMedia = (kind, articleIds = null) => run(
     kind === "audio" ? "Creating multilingual audio narration and captions…" : "Rendering 1080p videos with title cards…",
     async () => {
-      const selected = rows.filter(row => String(row.selected).toLowerCase() === "yes" || row.selected === true);
+      const selected = articleIds
+        ? rows.filter(row => articleIds.includes(row.id))
+        : rows.filter(isRowSelected);
       if (!selected.length) throw new Error("Select at least one article first.");
       const endpoint = kind === "audio" ? "/api/audio" : "/api/video";
       const label = kind === "audio" ? "Creating audio & captions" : "Rendering videos";
+      setLastMediaKind(kind);
+      setArticleMedia(current => {
+        const next = { ...current };
+        selected.forEach(row => {
+          next[row.id] = {
+            ...current[row.id],
+            [kind]: { status: "queued", startedAt: null, finishedAt: null, error: "" },
+          };
+        });
+        return next;
+      });
+      const failures = [];
       await withLiveStats(async () => {
         for (let index = 0; index < selected.length; index += 2) {
           const batch = selected.slice(index, index + 2);
           setBusy(`${label} · ${index + 1}–${index + batch.length} of ${selected.length}`);
-          const results = await Promise.allSettled(batch.map(row => api(endpoint, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ issue_key: issueKey, article_id: row.id }),
-          })));
-          const failed = results.find(result => result.status === "rejected");
-          if (failed) throw failed.reason;
-          const latest = results[results.length - 1].value;
-          if (latest.stats) setStats(latest.stats);
+          await Promise.all(batch.map(async row => {
+            const startedAt = Date.now();
+            setArticleMedia(current => ({
+              ...current,
+              [row.id]: {
+                ...current[row.id],
+                [kind]: { status: "processing", startedAt, finishedAt: null, error: "" },
+              },
+            }));
+            try {
+              const data = await api(endpoint, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ issue_key: issueKey, article_id: row.id }),
+              });
+              const result = data.items?.find(item => item.article_id === row.id);
+              setArticleMedia(current => ({
+                ...current,
+                [row.id]: {
+                  ...current[row.id],
+                  [kind]: {
+                    status: result?.reused ? "reused" : "complete",
+                    startedAt,
+                    finishedAt: Date.now(),
+                    error: "",
+                  },
+                },
+              }));
+              if (data.stats) setStats(data.stats);
+            } catch (error) {
+              failures.push({ row, error });
+              setArticleMedia(current => ({
+                ...current,
+                [row.id]: {
+                  ...current[row.id],
+                  [kind]: {
+                    status: "failed",
+                    startedAt,
+                    finishedAt: Date.now(),
+                    error: error.message,
+                  },
+                },
+              }));
+            }
+          }));
         }
       });
-      setNotice({
-        type: "success",
-        text: kind === "audio"
-          ? `Audio narration and captions generated for ${selected.length} articles.`
-          : `Videos rendered for ${selected.length} articles.`,
-      });
+      if (failures.length) {
+        setNotice({
+          type: "warning",
+          text: `${failures.length} of ${selected.length} ${kind === "audio" ? "audio jobs" : "video jobs"} failed. See the affected article rows and retry them.`,
+        });
+      } else {
+        setNotice({
+          type: "success",
+          text: kind === "audio"
+            ? `Audio narration and captions generated for ${selected.length} articles.`
+            : `Videos rendered for ${selected.length} articles.`,
+        });
+      }
     },
   );
 
   const createAudio = () => createMedia("audio");
   const createVideos = () => createMedia("video");
+  const retryFailedMedia = () => createMedia(lastMediaKind, failedMediaRows.map(row => row.id));
+  const continueTarget = !scriptsReady
+    ? "review"
+    : !allAudio || stats.videos < stats.selected
+      ? "generate"
+      : "publish";
+  const continueLabel = !scriptsReady
+    ? "Continue to review"
+    : !allAudio
+      ? "Continue to audio"
+      : stats.videos < stats.selected
+        ? "Continue to video"
+        : "Continue to publish";
+  const continueWorkflow = () => {
+    document.getElementById(continueTarget)?.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      block: "start",
+    });
+  };
 
   const loadLinks = () => run("Loading YouTube link rows…", async () => {
     const data = await api(`/api/links/${issueKey}`); setLinks(data.rows);
@@ -352,7 +475,42 @@ function App() {
       </div>
     </header>
 
-    <section className="setup card">
+    {issueKey && <nav className="workflow-nav" aria-label="Edition workflow">
+      <div className="workflow-steps">
+        <a href="#edition" className="workflow-step done">1 <span>Edition</span></a>
+        <a href="#review" className={`workflow-step${scriptsReady ? " done" : " current"}`}>2 <span>Review</span></a>
+        <a href="#generate" className={`workflow-step${scriptsReady ? (allAudio && stats.videos >= stats.selected ? " done" : " current") : ""}`}>3 <span>Generate media</span></a>
+        <a href="#publish" className={`workflow-step${googleLinks.sheet_url ? " done" : ""}`}>4 <span>Publish</span></a>
+      </div>
+      <div className="workflow-actions">
+        <button className="success" disabled={!selectedCount || busy} onClick={runFullAutomation} title="Generate audio and videos, then publish the issue">
+          <Sparkles size={15}/> Run all
+        </button>
+        <button disabled={!selectedCount || busy} onClick={saveReview} title="Create the Excel workbook and narration scripts">
+          <Sheet size={15}/> Excel & scripts
+        </button>
+        <button disabled={!scriptsReady || busy} onClick={createAudio} title="Create audio narration and captions">
+          <Headphones size={15}/> Audio
+        </button>
+        <button disabled={!stats.audio || busy} onClick={createVideos} title="Render article videos">
+          <Video size={15}/> Videos
+        </button>
+        <button disabled={!stats.videos || busy || !google.configured} title={google.configured ? "Upload media and update the Google Sheet" : google.help} onClick={publishGoogle}>
+          <Upload size={15}/> Publish
+        </button>
+        <button disabled={busy} onClick={loadLinks} title="Add YouTube URLs and create QR codes">
+          <QrCode size={15}/> YouTube links
+        </button>
+        {failedMediaRows.length > 0 && <button className="retry-action" disabled={busy} onClick={retryFailedMedia}>
+          Retry failed ({failedMediaRows.length})
+        </button>}
+        <button className="continue-action" onClick={continueWorkflow}>
+          {continueLabel} <ArrowRight size={15}/>
+        </button>
+      </div>
+    </nav>}
+
+    <section className="setup card" id="edition">
       <div className="section-title"><FileText size={19}/><div><h2>Start an edition</h2><p>Choose the issue month and add its source PDF.</p></div></div>
       <div className="setup-grid">
         <label>Year<input type="number" value={year} min="2000" max="2100" onChange={e => setYear(Number(e.target.value))}/></label>
@@ -395,11 +553,7 @@ function App() {
     {notice && <div className={`notice ${notice.type}`} role={notice.type === "error" ? "alert" : "status"} aria-live="polite">{notice.text}</div>}
 
     {issueKey && <>
-      <section className="metrics">
-        {[['Selected', selectedCount, null], ['Audio', stats.audio, stats.selected], ['Videos', stats.videos, stats.selected], ['QR codes', stats.qr, stats.selected]].map(([label, value, total], idx) => <div className={`metric${total > 0 && value >= total ? " done" : ""}`} key={label} style={{ "--i": idx }}><strong><CountUp value={value}/>{total !== null && <small> / {total}</small>}</strong><span>{label}</span>{total > 0 && <div className="metric-bar"><i style={{ width: `${Math.min(100, Math.round(value / total * 100))}%` }}/></div>}</div>)}
-      </section>
-
-      <section className="card review">
+      <section className="card review" id="review">
         <div className="section-title">
           <Sheet size={19}/>
           <div style={{ flex: 1 }}>
@@ -426,34 +580,39 @@ function App() {
                 <th>Language / Voice</th>
                 <th>Pages</th>
                 <th>Reason</th>
+                <th>Media status</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((row, index) => <tr key={row.id}>
-                <td><input type="checkbox" aria-label={`Include ${row.title}`} checked={String(row.selected).toLowerCase() === "yes" || row.selected === true} onChange={e => patchRow(index, 'selected', e.target.checked ? 'yes' : 'no')}/></td>
+                <td><input type="checkbox" aria-label={`Include ${row.title}`} checked={isRowSelected(row)} onChange={e => patchRow(index, 'selected', e.target.checked ? 'yes' : 'no')}/></td>
                 <td><input className="cell-input title-input" value={row.title} onChange={e => patchRow(index, 'title', e.target.value)}/></td>
                 <td><span className="reason">{row.language === "mr" ? "Marathi · Aarohi Neural" : "English · Neerja Neural"}</span></td>
                 <td>{row.printed_start_page}–{row.printed_end_page}</td>
                 <td><span className="reason">{row.selection_reason}</span></td>
+                <td className="media-status-cell">
+                  <ArticleMediaStatus kind="Audio" item={articleMedia[row.id]?.audio} now={clock}/>
+                  <ArticleMediaStatus kind="Video" item={articleMedia[row.id]?.video} now={clock}/>
+                </td>
               </tr>)}
             </tbody>
           </table>
         </div>
-        <div className="actions">
-          <button className="success" disabled={!selectedCount || busy} onClick={runFullAutomation}>
-            <Sparkles size={16}/> 1-Click: audio, videos, Drive upload & Google Sheet
-          </button>
-          <button disabled={!selectedCount || busy} onClick={saveReview}><Sheet size={16}/> Create Excel & scripts</button>
-          <button disabled={!scriptsReady || busy} onClick={createAudio}><Headphones size={16}/> Create audio & captions</button>
-          <button disabled={!stats.audio || busy} onClick={createVideos}><Video size={16}/> Create videos</button>
-          <button disabled={!stats.videos || busy || !google.configured} title={google.configured ? "" : google.help} onClick={publishGoogle}><Upload size={16}/> Upload to Google Drive & Sheet</button>
-          <button disabled={busy} onClick={loadLinks}><QrCode size={16}/> YouTube links</button>
+      </section>
+
+      <section className="generate-section" id="generate">
+        <div className="section-title"><Sparkles size={19}/><div><h2>Generate media</h2><p>Track audio, video, and QR output for this edition.</p></div></div>
+        <div className="metrics">
+          {[['Selected', selectedCount, null], ['Audio', stats.audio, stats.selected], ['Videos', stats.videos, stats.selected], ['QR codes', stats.qr, stats.selected]].map(([label, value, total], idx) => <div className={`metric${total > 0 && value >= total ? " done" : ""}`} key={label} style={{ "--i": idx }}><strong><CountUp value={value}/>{total !== null && <small> / {total}</small>}</strong><span>{label}</span>{total > 0 && <div className="metric-bar"><i style={{ width: `${Math.min(100, Math.round(value / total * 100))}%` }}/></div>}</div>)}
         </div>
       </section>
 
-      {google.configured === false && <p className="folder"><span>Google Drive / Sheet upload is off: {google.help}</span></p>}
-      {googleLinks.sheet_url && <p className="folder"><Sheet size={15}/><span>Google Sheet: <a href={googleLinks.sheet_url} target="_blank" rel="noreferrer">{googleLinks.sheet_url}</a> · Drive folder: <a href={googleLinks.drive_folder_url} target="_blank" rel="noreferrer">open</a></span></p>}
-      {excelFile && <p className="folder"><Sheet size={15}/><span>Excel workbook saved to: {excelFile}</span></p>}
+      <section className="publish-section" id="publish">
+        <div className="section-title"><Upload size={19}/><div><h2>Publish</h2><p>Upload completed media to Google Drive and keep the issue’s Google Sheet up to date.</p></div></div>
+        {google.configured === false && <p className="folder"><span>Google Drive / Sheet upload is off: {google.help}</span></p>}
+        {googleLinks.sheet_url && <p className="folder"><Sheet size={15}/><span>Google Sheet: <a href={googleLinks.sheet_url} target="_blank" rel="noreferrer">{googleLinks.sheet_url}</a> · Drive folder: <a href={googleLinks.drive_folder_url} target="_blank" rel="noreferrer">open</a></span></p>}
+        {excelFile && <p className="folder"><Sheet size={15}/><span>Excel workbook saved to: {excelFile}</span></p>}
+      </section>
 
       {links.length > 0 && <section className="card links">
         <div className="section-title"><QrCode size={19}/><div><h2>YouTube links</h2><p>Paste each uploaded YouTube URL, then generate the QR codes (they are added to the Google Sheet and Drive).</p></div></div>

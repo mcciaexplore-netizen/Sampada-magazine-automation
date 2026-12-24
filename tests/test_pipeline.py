@@ -181,6 +181,7 @@ def test_audio_api_processes_one_requested_article_and_persists_its_outputs(monk
         "issues/2027-01/audio/p002.mp3",
         "issues/2027-01/captions/p002.srt",
     ]
+    assert result["items"] == [{"article_id": "p002", "reused": False}]
     assert result["stats"] == {"audio": 1, "selected": 2}
 
     try:
@@ -239,6 +240,7 @@ def test_video_api_processes_one_requested_article_and_persists_its_outputs(monk
         "issues/2027-01/cards/p002.jpg",
         "issues/2027-01/videos/p002.mp4",
     ]
+    assert result["items"] == [{"article_id": "p002", "reused": False}]
     assert result["stats"] == {"videos": 1, "selected": 2}
 
 

@@ -172,6 +172,66 @@ header p,
   line-height: 1.6;
 }
 
+.workflow-nav {
+  position: sticky;
+  top: 0.5rem;
+  z-index: 20;
+  display: grid;
+  gap: 0.55rem;
+  margin: -0.5rem 0 1.15rem;
+  padding: 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: rgba(255, 254, 250, 0.96);
+  box-shadow: 0 8px 22px rgba(35, 48, 43, 0.08);
+  backdrop-filter: blur(12px);
+}
+
+.workflow-steps,
+.workflow-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.workflow-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.workflow-step:hover { background: var(--blue-tint); color: var(--blue); }
+.workflow-step:focus-visible { outline: 3px solid rgba(23, 70, 98, 0.22); outline-offset: 2px; }
+.workflow-step.done { color: var(--green-text); }
+.workflow-step.current { color: var(--blue); background: var(--blue-tint); border-color: var(--blue-tint-border); }
+
+.workflow-actions { padding-top: 0.5rem; border-top: 1px solid var(--border); }
+.workflow-actions button { flex: none; padding: 0.55rem 0.75rem; font-size: 0.77rem; white-space: nowrap; }
+.workflow-actions .retry-action { color: var(--red); border-color: var(--red-tint-border); background: var(--red-tint); }
+.workflow-actions .retry-action:hover:not(:disabled) { color: var(--red); border-color: var(--red); }
+.workflow-actions .continue-action { margin-left: auto; color: var(--blue); border-color: var(--blue-tint-border); }
+.workflow-actions .continue-action:hover:not(:disabled) { color: var(--blue); background: var(--blue-tint); }
+
+#edition,
+#review,
+#generate,
+#publish { scroll-margin-top: 10rem; }
+
+.generate-section,
+.publish-section { margin: 1.4rem 0; }
+
 .card {
   background: var(--card);
   border: 1px solid var(--border);
@@ -514,16 +574,28 @@ tbody tr:last-child td { border-bottom: 0; }
 .title-input { min-width: 320px; font-weight: 600; }
 .reason { color: var(--muted); }
 
-.actions {
+.media-status-cell { min-width: 210px; }
+.article-media-status { margin: 0 0 0.45rem; }
+.article-media-status:last-child { margin-bottom: 0; }
+.article-media-status-heading {
   display: flex;
-  gap: 8px;
-  margin-top: 1.1rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border);
-  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 7px;
+  color: var(--subtle);
+  font-size: 0.68rem;
+  line-height: 1.3;
 }
-.actions button.success { min-height: 46px; padding-inline: 1.15rem; }
-.actions button:not(.success) { padding-inline: 0.85rem; }
+.article-media-status-heading b { color: var(--muted); font-weight: 600; }
+.article-media-status-heading time { margin-left: auto; color: var(--subtle); font-variant-numeric: tabular-nums; }
+.article-status-track { height: 4px; margin-top: 4px; overflow: hidden; border-radius: var(--r-pill); background: #e8e9e3; }
+.article-status-track i { display: block; height: 100%; border-radius: inherit; background: var(--green-text); transition: width var(--t-fast); }
+.article-media-status.processing .article-media-status-heading b { color: var(--blue); }
+.article-media-status.processing .article-status-track i { width: 40% !important; background: var(--blue); animation: progress-slide 1.2s ease-in-out infinite; position: relative; }
+.article-media-status.queued .article-media-status-heading b { color: var(--amber); }
+.article-media-status.failed .article-media-status-heading b { color: var(--red); }
+.article-media-status.failed .article-status-track i { background: var(--red); }
+.article-media-status.reused .article-media-status-heading b { color: var(--green-text); }
+.article-media-error { display: block; margin-top: 3px; color: var(--red); font-size: 0.68rem; line-height: 1.35; overflow-wrap: anywhere; }
 
 .links { margin-top: 1.5rem; }
 
@@ -579,6 +651,7 @@ header, .shell > section, .shell > .folder { animation: rise 0.35s var(--ease) b
 @media (max-width: 850px) {
   .shell { width: min(100% - 32px, 1240px); padding: 2rem 0 3.5rem; }
   header { align-items: flex-start; gap: 18px; }
+  .workflow-nav { top: 0.25rem; }
   .brand-divider { display: none; }
   .header-left { gap: 14px; }
   .brand-logo { height: 40px; }
@@ -607,9 +680,9 @@ header, .shell > section, .shell > .folder { animation: rise 0.35s var(--ease) b
   .metrics { gap: 7px; }
   .metric { padding: 0.9rem; }
   .metric strong { font-size: 1.75rem; }
-  .actions { align-items: stretch; }
-  .actions button { flex: 1 1 100%; }
-  .actions button.success { flex-basis: 100%; }
+  .workflow-nav { padding: 0.55rem; }
+  .workflow-actions { margin-inline: -0.1rem; padding-bottom: 2px; }
+  .workflow-actions .continue-action { margin-left: 0; }
   .section-title { gap: 10px; }
   .section-title > svg { width: 36px; height: 36px; padding: 8px; }
 }
