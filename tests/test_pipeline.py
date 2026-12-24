@@ -60,3 +60,30 @@ def test_issue_overrides_are_per_issue():
     config = {"issue_overrides": {"2026-08": {"article_titles": {"5": "X"}}}}
     assert issue_overrides(config, "2026-08")["article_titles"]["5"] == "X"
     assert issue_overrides(config, "2026-09") == {}
+
+
+def test_restart_automation_clears_finalize_lock(monkeypatch):
+    import job_state
+
+    monkeypatch.setattr(job_state, "USE_REDIS", False)
+    job_state._local_store.clear()
+    job_state.start_job("2026-12", 2)
+    assert job_state.try_acquire_finalize_lock("2026-12") is True
+    assert job_state.try_acquire_finalize_lock("2026-12") is False
+
+    job_state.start_job("2026-12", 3)
+    assert job_state.try_acquire_finalize_lock("2026-12") is True
+
+
+def test_issue_key_validation():
+    from fastapi import HTTPException
+    from backend_api import validate_issue_key
+
+    validate_issue_key("2026-12")
+    for invalid in ("2026-13", "2026", "../2026-12", ""):
+        try:
+            validate_issue_key(invalid)
+        except HTTPException as error:
+            assert error.status_code == 400
+        else:
+            raise AssertionError(f"invalid issue key accepted: {invalid}")

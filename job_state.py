@@ -75,6 +75,13 @@ def _raw_set_nx(key: str, value: str) -> bool:
     return bool(_redis().set(key, value, nx=True))
 
 
+def _raw_delete(key: str) -> None:
+    if not USE_REDIS:
+        _local_store.pop(key, None)
+        return
+    _redis().delete(key)
+
+
 def _get_json(key: str) -> dict | None:
     raw = _raw_get(key)
     return json.loads(raw) if raw else None
@@ -93,6 +100,7 @@ def _set_json(key: str, value: dict) -> None:
 def start_job(issue_key: str, total: int) -> None:
     _set_json(f"issue:{issue_key}:job", {"status": "running", "started": time.time(), "total": total})
     _raw_set(f"issue:{issue_key}:job_completed", "0")
+    _raw_delete(f"issue:{issue_key}:job_finalized")
 
 
 def get_job(issue_key: str) -> dict | None:

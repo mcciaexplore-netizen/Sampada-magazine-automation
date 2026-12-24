@@ -4,6 +4,8 @@ import io
 import json
 import logging
 import os
+import re
+import shutil
 import tempfile
 import threading
 from pathlib import Path
@@ -60,19 +62,23 @@ def issue_prefix(issue_key: str) -> str:
 
 
 def validate_issue_key(issue_key: str) -> None:
-    if not issue_key or any(ch not in "0123456789-" for ch in issue_key):
+    match = re.fullmatch(r"(20\d{2})-(0[1-9]|1[0-2])", issue_key or "")
+    if not match:
         raise HTTPException(400, "Invalid issue key")
 
 
 def scratch_dir(issue_key: str) -> Path:
     path = SCRATCH_ROOT / issue_key
+    if path.exists():
+        shutil.rmtree(path)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def pull_issue(issue_key: str) -> Path:
     """Mirror this issue's Blob contents into a fresh scratch directory under /tmp."""
-    work_dir = scratch_dir(issue_key)
+    SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+    work_dir = Path(tempfile.mkdtemp(prefix=f"{issue_key}-", dir=SCRATCH_ROOT))
     blob_store.download_prefix_to_dir(issue_prefix(issue_key), work_dir)
     return work_dir
 
