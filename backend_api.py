@@ -123,6 +123,14 @@ def push_issue(issue_key: str, work_dir: Path, subdirs: tuple[str, ...] | None =
     blob_store.upload_dir_to_prefix(work_dir, issue_prefix(issue_key), subdirs=subdirs)
 
 
+def push_issue_files(issue_key: str, work_dir: Path, files: list[Path]) -> None:
+    for path in files:
+        if not path.is_file():
+            raise FileNotFoundError(f"Expected generated output was not found: {path}")
+        relative = path.relative_to(work_dir).as_posix()
+        blob_store.put_file(path, f"{issue_prefix(issue_key)}{relative}")
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
     log.exception("Unhandled server error: %s", exc)
@@ -166,6 +174,10 @@ class IssuePayload(BaseModel):
     issue_key: str
 
 
+class MediaPayload(IssuePayload):
+    article_id: str | None = None
+
+
 class LinksPayload(BaseModel):
     issue_key: str
     rows: list[dict]
@@ -200,16 +212,6 @@ def normalise_rows(rows: list[dict]) -> pd.DataFrame:
         frame["language"] = "en"
     frame["language"] = frame["language"].fillna("").replace("", "en")
     return frame
-
-
-def make_captions(work_dir: Path, config: dict) -> str | None:
-    try:
-        from generate_captions import main as gen_captions_main
-        gen_captions_main(work_dir, config)
-    except Exception as error:
-        log.exception("Caption generation failed")
-        return f"Captions failed: {error}"
-    return None
 
 
 def frame_records(frame: pd.DataFrame) -> list[dict]:
@@ -386,6 +388,18 @@ def prepare_selection(payload: ReviewPayload) -> tuple[Path, Path, dict]:
     return work_dir, manifest, state
 
 
+def selected_media_rows(manifest: Path, article_id: str | None) -> list[dict]:
+    rows = list(iter_manifest(manifest))
+    if article_id is None:
+        if not rows:
+            raise HTTPException(400, "Select at least one article")
+        return rows
+    for row in rows:
+        if row["id"] == article_id:
+            return [row]
+    raise HTTPException(404, "Selected article was not found")
+
+
 @app.post("/api/review")
 def review(payload: ReviewPayload) -> dict:
     work_dir, manifest, state = prepare_selection(payload)
@@ -397,24 +411,35 @@ def review(payload: ReviewPayload) -> dict:
 
 
 @app.post("/api/audio")
-def audio(payload: IssuePayload) -> dict:
+def audio(payload: MediaPayload) -> dict:
     work_dir, manifest, _state = issue_context(payload.issue_key)
     config = load_config(CONFIG_PATH)
-    for row in iter_manifest(manifest):
-        _narrate_row(row, work_dir, config, work_dir / "audio")
-    warning = make_captions(work_dir, config)
-    push_issue(payload.issue_key, work_dir, subdirs=("audio", "captions"))
-    return {"message": "Audio narration and captions generated" + (f" ({warning})" if warning else ""), "stats": status_summary(work_dir)}
+    rows = selected_media_rows(manifest, payload.article_id)
+    for row in rows:
+        audio_path = _narrate_row(row, work_dir, config, work_dir / "audio")
+        caption_path = work_dir / "captions" / f"{audio_path.stem}.srt"
+        push_issue_files(
+            payload.issue_key,
+            work_dir,
+            [audio_path, caption_path],
+        )
+    return {"message": "Audio narration and captions generated", "stats": status_summary(work_dir)}
 
 
 @app.post("/api/video")
-def video(payload: IssuePayload) -> dict:
+def video(payload: MediaPayload) -> dict:
     work_dir, manifest, _state = issue_context(payload.issue_key)
     config = load_config(CONFIG_PATH)
     cards, videos, ffmpeg, pdf_path = _video_context(work_dir)
-    for row in iter_manifest(manifest):
-        _render_video_row(row, work_dir, config, cards, videos, ffmpeg, pdf_path)
-    push_issue(payload.issue_key, work_dir, subdirs=("cards", "videos"))
+    rows = selected_media_rows(manifest, payload.article_id)
+    for row in rows:
+        video_path = _render_video_row(row, work_dir, config, cards, videos, ffmpeg, pdf_path)
+        card_path = cards / f"{video_path.stem}.jpg"
+        push_issue_files(
+            payload.issue_key,
+            work_dir,
+            [card_path, video_path],
+        )
     return {"message": "Video rendering complete", "stats": status_summary(work_dir)}
 
 
@@ -525,7 +550,6 @@ def finalize_automation(issue_key: str, work_dir: Path, manifest: Path, config: 
     state_path = work_dir / "app_state.json"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     metadata_csv = work_dir / "youtube_metadata.csv"
-    warning = make_captions(work_dir, config)
     output_xlsx = write_excel(metadata_csv, state, work_dir)
     push_issue(issue_key, work_dir)
     message = "Audio, videos, captions and Excel plan are ready."
@@ -538,8 +562,6 @@ def finalize_automation(issue_key: str, work_dir: Path, manifest: Path, config: 
         except Exception as error:
             log.exception("Google upload failed")
             message += f" Google upload failed: {error}"
-    if warning:
-        message += f" {warning}"
     result["message"] = message
     job_state.mark_job_done(issue_key, result)
 

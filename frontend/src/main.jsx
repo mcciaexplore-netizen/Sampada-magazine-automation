@@ -278,19 +278,39 @@ function App() {
     setNotice({ type: "success", text: data.message });
   });
 
-  const createAudio = () => run("Creating multilingual audio narration and YouTube SRT captions…", async () => {
-    await withLiveStats(async () => {
-      const data = await api("/api/audio", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ issue_key: issueKey }) });
-      setStats(data.stats); setNotice({ type: "success", text: data.message });
-    });
-  });
+  const createMedia = (kind) => run(
+    kind === "audio" ? "Creating multilingual audio narration and captions…" : "Rendering 1080p videos with title cards…",
+    async () => {
+      const selected = rows.filter(row => String(row.selected).toLowerCase() === "yes" || row.selected === true);
+      if (!selected.length) throw new Error("Select at least one article first.");
+      const endpoint = kind === "audio" ? "/api/audio" : "/api/video";
+      const label = kind === "audio" ? "Creating audio & captions" : "Rendering videos";
+      await withLiveStats(async () => {
+        for (let index = 0; index < selected.length; index += 2) {
+          const batch = selected.slice(index, index + 2);
+          setBusy(`${label} · ${index + 1}–${index + batch.length} of ${selected.length}`);
+          const results = await Promise.allSettled(batch.map(row => api(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ issue_key: issueKey, article_id: row.id }),
+          })));
+          const failed = results.find(result => result.status === "rejected");
+          if (failed) throw failed.reason;
+          const latest = results[results.length - 1].value;
+          if (latest.stats) setStats(latest.stats);
+        }
+      });
+      setNotice({
+        type: "success",
+        text: kind === "audio"
+          ? `Audio narration and captions generated for ${selected.length} articles.`
+          : `Videos rendered for ${selected.length} articles.`,
+      });
+    },
+  );
 
-  const createVideos = () => run("Rendering 1080p videos with title cards…", async () => {
-    await withLiveStats(async () => {
-      const data = await api("/api/video", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ issue_key: issueKey }) });
-      setStats(data.stats); setNotice({ type: "success", text: data.message });
-    });
-  });
+  const createAudio = () => createMedia("audio");
+  const createVideos = () => createMedia("video");
 
   const loadLinks = () => run("Loading YouTube link rows…", async () => {
     const data = await api(`/api/links/${issueKey}`); setLinks(data.rows);

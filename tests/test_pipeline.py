@@ -138,6 +138,110 @@ def test_full_issue_metadata_and_narration_use_the_same_media_slug(tmp_path, mon
     assert audio.name == metadata["audio_file"]
 
 
+def test_audio_api_processes_one_requested_article_and_persists_its_outputs(monkeypatch, tmp_path):
+    import backend_api
+    from fastapi import HTTPException
+
+    rows = [
+        {"id": "p001", "title": "First article", "language": "en"},
+        {"id": "p002", "title": "Second article", "language": "en"},
+    ]
+    processed = []
+    uploaded = []
+    monkeypatch.setattr(
+        backend_api,
+        "issue_context",
+        lambda issue_key: (tmp_path, tmp_path / "manifest.csv", {}),
+    )
+    monkeypatch.setattr(backend_api, "iter_manifest", lambda manifest: rows)
+    monkeypatch.setattr(backend_api, "load_config", lambda path: {})
+
+    def narrate(row, work_dir, config, audio_dir):
+        processed.append(row["id"])
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        captions_dir = work_dir / "captions"
+        captions_dir.mkdir(exist_ok=True)
+        audio_path = audio_dir / f'{row["id"]}.mp3'
+        audio_path.write_bytes(b"audio")
+        (captions_dir / f'{row["id"]}.srt').write_text("captions", encoding="utf-8")
+        return audio_path
+
+    monkeypatch.setattr(backend_api, "_narrate_row", narrate)
+    monkeypatch.setattr(
+        backend_api.blob_store,
+        "put_file",
+        lambda local_path, pathname: uploaded.append(pathname),
+    )
+    monkeypatch.setattr(backend_api, "status_summary", lambda work_dir: {"audio": 1, "selected": 2})
+
+    result = backend_api.audio(backend_api.MediaPayload(issue_key="2027-01", article_id="p002"))
+
+    assert processed == ["p002"]
+    assert uploaded == [
+        "issues/2027-01/audio/p002.mp3",
+        "issues/2027-01/captions/p002.srt",
+    ]
+    assert result["stats"] == {"audio": 1, "selected": 2}
+
+    try:
+        backend_api.audio(backend_api.MediaPayload(issue_key="2027-01", article_id="unknown"))
+    except HTTPException as error:
+        assert error.status_code == 404
+    else:
+        raise AssertionError("audio accepted an article that was not selected")
+
+
+def test_video_api_processes_one_requested_article_and_persists_its_outputs(monkeypatch, tmp_path):
+    import backend_api
+
+    rows = [
+        {"id": "p001", "title": "First article", "language": "en"},
+        {"id": "p002", "title": "Second article", "language": "en"},
+    ]
+    processed = []
+    uploaded = []
+    cards = tmp_path / "cards"
+    videos = tmp_path / "videos"
+    monkeypatch.setattr(
+        backend_api,
+        "issue_context",
+        lambda issue_key: (tmp_path, tmp_path / "manifest.csv", {}),
+    )
+    monkeypatch.setattr(backend_api, "iter_manifest", lambda manifest: rows)
+    monkeypatch.setattr(backend_api, "load_config", lambda path: {})
+    monkeypatch.setattr(
+        backend_api,
+        "_video_context",
+        lambda work_dir: (cards, videos, "ffmpeg", tmp_path / "source.pdf"),
+    )
+
+    def render(row, work_dir, config, card_dir, video_dir, ffmpeg, pdf_path):
+        processed.append(row["id"])
+        card_dir.mkdir(parents=True, exist_ok=True)
+        video_dir.mkdir(parents=True, exist_ok=True)
+        (card_dir / f'{row["id"]}.jpg').write_bytes(b"card")
+        video_path = video_dir / f'{row["id"]}.mp4'
+        video_path.write_bytes(b"video")
+        return video_path
+
+    monkeypatch.setattr(backend_api, "_render_video_row", render)
+    monkeypatch.setattr(
+        backend_api.blob_store,
+        "put_file",
+        lambda local_path, pathname: uploaded.append(pathname),
+    )
+    monkeypatch.setattr(backend_api, "status_summary", lambda work_dir: {"videos": 1, "selected": 2})
+
+    result = backend_api.video(backend_api.MediaPayload(issue_key="2027-01", article_id="p002"))
+
+    assert processed == ["p002"]
+    assert uploaded == [
+        "issues/2027-01/cards/p002.jpg",
+        "issues/2027-01/videos/p002.mp4",
+    ]
+    assert result["stats"] == {"videos": 1, "selected": 2}
+
+
 def test_pdf_upload_chunks_are_limited_and_scoped(monkeypatch):
     import backend_api
     from fastapi import HTTPException
