@@ -89,6 +89,55 @@ def test_issue_key_validation():
             raise AssertionError(f"invalid issue key accepted: {invalid}")
 
 
+def test_full_issue_metadata_and_narration_use_the_same_media_slug(tmp_path, monkeypatch):
+    import csv
+    import main
+
+    work_dir = tmp_path / "2027-01-k60bcjqc"
+    article = work_dir / "articles" / "full.txt"
+    article.parent.mkdir(parents=True)
+    article.write_text(
+        "This magazine issue brings together useful business insights and practical advice. "
+        "Readers can explore new opportunities, learn from industry experts, and apply these "
+        "ideas to strengthen their organizations.",
+        encoding="utf-8",
+    )
+    manifest = work_dir / "manifest.csv"
+    with manifest.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=["id", "selected", "title", "article_file", "language"])
+        writer.writeheader()
+        writer.writerow({
+            "id": "full",
+            "selected": "yes",
+            "title": "January Full Magazine",
+            "article_file": "articles/full.txt",
+            "language": "en",
+        })
+
+    metadata_path = main.metadata_and_script(
+        manifest,
+        work_dir,
+        {"magazine_name": "Sampada", "publisher": "MCCIA"},
+    )
+    with metadata_path.open("r", encoding="utf-8-sig", newline="") as stream:
+        metadata = next(csv.DictReader(stream))
+    assert (work_dir / metadata["script_file"]).is_file()
+
+    async def fake_synthesize_chunks(chunks, voice, rate, output_paths):
+        for path in output_paths:
+            path.write_bytes(b"audio")
+        return []
+
+    monkeypatch.setattr(main, "synthesize_chunks", fake_synthesize_chunks)
+    audio = main._narrate_row(
+        {"id": "full", "title": "January Full Magazine", "language": "en"},
+        work_dir,
+        {"performance": {"reuse_completed_files": False}, "voices": {"en": "en-IN-NeerjaNeural"}},
+        work_dir / "audio",
+    )
+    assert audio.name == metadata["audio_file"]
+
+
 def test_pdf_upload_chunks_are_limited_and_scoped(monkeypatch):
     import backend_api
     from fastapi import HTTPException

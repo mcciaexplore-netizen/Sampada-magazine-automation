@@ -132,6 +132,12 @@ def full_issue_slug(issue_key: str) -> str:
         return "Sampada-Magazine-Full-Issue-Summary"
 
 
+def _row_media_slug(row: dict, issue_key: str) -> str:
+    if row["id"] == "full":
+        return full_issue_slug(issue_key)
+    return media_slug(row["title"])
+
+
 def detect_language(text: str) -> str:
     devanagari = len(re.findall(r"[\u0900-\u097f]", text))
     latin = len(re.findall(r"[A-Za-z]", text))
@@ -410,7 +416,7 @@ def metadata_and_script(manifest: Path, work_dir: Path, config: dict) -> Path:
             hook = f"🎧 Tune in to discover the key insights, strategies, and growth opportunities shaping the future of this sector.\n\n📖 Read in {config['magazine_name']} by {config['publisher']}."
 
         description = f"{lead}\n\n{hook}\n\n" + " ".join(hashtags)
-        mslug = full_issue_slug(work_dir.name) if row["id"] == "full" else media_slug(title)
+        mslug = _row_media_slug(row, work_dir.name)
         category = issue_overrides(config, work_dir.name).get("article_categories", {}).get(row["id"], "")
         if row["id"] == "full":
             category = "Full Issue"
@@ -508,7 +514,7 @@ def split_narration(text: str, limit: int = 4500) -> list[str]:
 
 
 def _narrate_row(row: dict, work_dir: Path, config: dict, audio_dir: Path) -> Path:
-    mslug = media_slug(row["title"])
+    mslug = _row_media_slug(row, work_dir.name)
     script_path = work_dir / "scripts" / f"{mslug}.txt"
     if not script_path.exists():
         candidates = list((work_dir / "scripts").glob(f"*{row['id']}*.txt")) + list((work_dir / "scripts").glob(f"*{mslug}*.txt"))
@@ -737,7 +743,7 @@ def ffmpeg_executable() -> str:
 
 
 def _render_video_row(row: dict, work_dir: Path, config: dict, cards: Path, videos: Path, ffmpeg: str, pdf_path: Path | None = None) -> Path:
-    mslug = media_slug(row["title"])
+    mslug = _row_media_slug(row, work_dir.name)
     card = cards / f"{mslug}.jpg"
     audio_dir = work_dir / "audio"
     audio = audio_dir / f"{mslug}.mp3"
@@ -866,7 +872,7 @@ def make_qr_codes(links_csv: Path, work_dir: Path) -> int:
         if not url_re.match(url):
             raise ValueError(f"Invalid YouTube URL for {row['id']}: {url}")
         image = qrcode.make(url)
-        mslug = media_slug(row["title"])
+        mslug = _row_media_slug(row, work_dir.name)
         image.save(qr_dir / f"{mslug}.png")
     if missing:
         print(f"Skipped {len(missing)} rows without URLs: {', '.join(missing)}")
